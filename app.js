@@ -257,19 +257,64 @@ const CENTRE_HARD = 0.18;  // badly off — say it over anything else
 
 let rollDeg = 0, levelReady = false;
 
+// ⭐ v1.8.13 — THE LEVEL LIVES FROM APP OPEN, NOT FROM SESSION START.
+// Kevin, 2026-11-03: *"I need the phone level to work when the app is opened not when a
+// session started. I struggled with the level and it blew through the first pose while
+// leveling."*
+// ⇒ Two separate faults produced that:
+//   (1) initLevel() was called ONLY from the START handler, so the sensor was never
+//       attached before a session. updateLevelUI() only ran from the render loop, which
+//       only ticks inside a session — so the readout was frozen too. He was levelling
+//       against a dead number.
+//   (2) Because levelReady stayed false, the roll block at ~815 read
+//       `if (!levelReady) rollBlocked = false` — capture was permitted at any tilt, and
+//       deroll() is a no-op without a sensor. The first pose was judged on a tilted body
+//       and committed anyway, with roll_deg:null / level_active:false to show for it.
+// Fix: attach as early as the platform allows, refresh the readout on a bare timer, and
+// make the readout itself re-armable by tapping it.
+let levelAttached = false, levelPrompted = false;
+
+function attachLevelSensor() {
+  if (levelAttached) return;
+  levelAttached = true;
+  window.addEventListener('deviceorientation', e => {
+    if (e.gamma == null || !Number.isFinite(e.gamma)) return;
+    rollDeg = e.gamma; levelReady = true;
+  }, { passive: true });
+}
+
 function initLevel() {
   if (typeof DeviceOrientationEvent === 'undefined') return;
-  const attach = () => {
-    window.addEventListener('deviceorientation', e => {
-      if (e.gamma == null || !Number.isFinite(e.gamma)) return;
-      rollDeg = e.gamma; levelReady = true;
-    }, { passive: true });
-  };
-  // iOS 13+ needs an explicit gesture-bound permission
+  // iOS 13+ gates the sensor behind a gesture-bound permission prompt.
   if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+    if (levelPrompted) return;         // never prompt twice
+    levelPrompted = true;
     DeviceOrientationEvent.requestPermission()
-      .then(p => { if (p === 'granted') attach(); }).catch(() => {});
-  } else attach();
+      .then(p => { if (p === 'granted') attachLevelSensor(); })
+      .catch(() => {});
+  } else attachLevelSensor();
+}
+
+// Boot the level as early as the platform permits.
+//   Android / desktop / older iOS : attach immediately, no permission needed.
+//   iOS 13+                       : unlock on the FIRST touch ANYWHERE — long before
+//                                   he reaches the START button.
+function bootLevel() {
+  if (typeof DeviceOrientationEvent === 'undefined') return;
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+    const once = () => {
+      document.removeEventListener('pointerdown', once, true);
+      document.removeEventListener('keydown', once, true);
+      initLevel();
+    };
+    document.addEventListener('pointerdown', once, true);
+    document.addEventListener('keydown', once, true);
+  } else {
+    initLevel();
+  }
+  // ⭐ The readout must refresh with no session running. 8 Hz is plenty for a level and
+  // costs nothing next to the detector loop.
+  setInterval(updateLevelUI, 120);
 }
 
 // Un-rotate the body so it is judged as if the phone were perfectly level.
@@ -293,7 +338,19 @@ function deroll(lm) {
 function updateLevelUI() {
   const el = $('levelInfo');
   if (!el) return;
-  if (!levelReady) { el.textContent = 'LEVEL — unavailable'; el.className = 'levelInfo off'; return; }
+  // ⭐ v1.8.13 — a dead level is now TAPPABLE, so a declined iOS permission is
+  // recoverable without reloading the app. Bound once, lazily.
+  if (!el.dataset.armed) {
+    el.dataset.armed = '1';
+    el.style.cursor = 'pointer';
+    el.addEventListener('click', () => { levelPrompted = false; initLevel(); });
+  }
+  if (!levelReady) {
+    const noApi = (typeof DeviceOrientationEvent === 'undefined');
+    el.textContent = noApi ? 'LEVEL — no sensor on this device' : 'LEVEL — tap to enable';
+    el.className = 'levelInfo off';
+    return;
+  }
   const d = Math.abs(rollDeg);
   // v1.8.12 — thresholds now follow DEROL_MAX=10. Anything inside the correction window is
   // handled silently; the red alarm is reserved for the angle we actually REFUSE to capture at.
@@ -1300,3 +1357,8 @@ elCopy.addEventListener('click', async () => {
 elExport.disabled = true;
 elVoice.textContent = voiceOn ? 'VOICE: ON' : 'VOICE: OFF';   // reflect the SAVED state
 setCamLabel();
+
+// ⭐ v1.8.13 — bring the level up at APP OPEN, not at START. See bootLevel().
+// Kevin's 2026-11-03 request; without this the sensor was dead until he hit START,
+// and the first pose could commit on a tilted body before he ever saw a reading.
+bootLevel();
