@@ -432,6 +432,20 @@ function measure(lm) {
   const lEl = angle(P(L.LSH), P(L.LEL), P(L.LWR));
   const rEl = angle(P(L.RSH), P(L.REL), P(L.RWR));
   const span = Math.abs(P(L.RSH).x - P(L.LSH).x);
+  // ⭐⭐ v1.8.13 — SIGNED SHOULDER SPAN, the real FRONT-vs-BACK discriminator.
+  // Kevin, 2026-12-03: "make sure the gates work as it is not detecting my back,
+  // and if it is missing a Montana-sized back like mine then that's a problem."
+  // He was right, and the fault was not sensitivity — it was the MEASURE.
+  // |span| / spanTorso CANNOT separate front from back. Measured on his own stills:
+  //     front_double_biceps  0.6721      back_double_biceps  0.7025
+  //   — overlapping bands. And back_facing's 0.80…0.95 floor sat ABOVE his actual
+  //   back (0.7025…0.8096), so a genuinely square back FAILED for being too narrow.
+  // The SIGN of the landmark ordering flips cleanly and does not care about width:
+  //     BACK   R_SH.x - L_SH.x = +0.1904 … +0.1990   (6 stills across 2 dates)
+  //     FRONT  R_SH.x - L_SH.x = -0.1438 … -0.1961   (5 stills)
+  // Zero overlap. face visibility is useless here — MediaPipe reports ~1.000 for
+  // every landmark front AND back (it means "in frame", not "visible to camera").
+  const spanSigned = P(L.RSH).x - P(L.LSH).x;
   // ── v1.8.6 LEG GEOMETRY ────────────────────────────────────────────────
   // Honest scope: MediaPipe has NO muscle landmarks, so a quad CONTRACTION is
   // invisible at any resolution — a locked leg and a slack leg can hold the
@@ -463,6 +477,8 @@ function measure(lm) {
     torso,
     elbowAbove: torso > 1e-4 ? (shY - elY) / torso : NaN,
     spanTorso:  torso > 1e-4 ? span / torso : NaN,
+    // Signed: + = back to camera, − = facing camera (see spanSigned above).
+    facingIdx:  torso > 1e-4 ? spanSigned / torso : NaN,
     // Horizontal framing. RAW image x (not aspect-scaled) because this is about
     // where he sits in the frame, not about geometry.
     centreX: (lm[L.LSH].x + lm[L.RSH].x + lm[L.LHIP].x + lm[L.RHIP].x) / 4,

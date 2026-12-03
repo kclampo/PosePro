@@ -9,8 +9,12 @@
  * v14 = v1.8.5 (still capture at POSE LOCKED + one-ZIP export with the session
  *             JSON; anti-false-green red->green edge so a pose cannot inherit
  *             the previous pose's geometry).
+ * v25 = v1.8.14 (back_facing rebuilt on facingIdx — the SIGNED shoulder span.
+ *             spanTorso could not separate front from back and its 0.80 floor
+ *             false-failed Kevin's own back at 0.70-0.81. Added to back_lat_spread
+ *             and back_double_biceps, which had no squareness gate at all.)
  */
-const CACHE = 'titan-pose-v24';
+const CACHE = 'titan-pose-v25';
 const SHELL = ['./', './index.html', './measure.html', './styles.css', './app.js', './measure.js', './pose-gates.js', './zip.js', './version.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e => {
