@@ -303,8 +303,32 @@ const GATES = {
           label: 'Arms hanging, not flexed (advisory)',
           cueLow: 'Straighten your arms — this is the RELAXED pose',
           cueHigh: 'Straighten your arms — this is the RELAXED pose' },
-        { id: 'front_facing', measure: 'spanTorso', min: 0.50, max: 0.66, status: 'estimated',
-          label: 'Square to the judges',
+        // ⭐⭐⭐ v1.8.15 — WAS spanTorso 0.50-0.66, WHICH COULD NEVER WORK.
+        // spanTorso = shoulderSpan / torso. It encodes SQUARE-vs-SIDE and carries
+        // ZERO front-vs-back information — its own provenance note in the 11-13
+        // diagnosis says exactly that ("stop asking it the wrong question").
+        // Measured on Kevin's 2026-11-13 stills, front_relaxed read 0.758 against
+        // a 0.50-0.66 band: it FAILED every single time, square-on or not. v1.8.14
+        // moved the three BACK gates to facingIdx and left this one behind, so
+        // Front Relaxed was the last pose still holding an unpassable gate.
+        // Kevin, 2026-12-11: "I rotated left and right to show reduced shoulder
+        // width and it still did not like it." Exactly right — rotating to spread
+        // the lats NARROWS spanTorso, so his correct adjustment moved the number
+        // the wrong way. An instrument fault reported as a posing fault.
+        //
+        // NOW: facingLatched, the SIGNED span (front reads NEGATIVE), with the
+        // latched sign so a lat-spread twist cannot collapse it. See app.js
+        // latchFacing() for why the magnitude is floored rather than graded.
+        // Band is the mirror of back_facing (0.60..1.20 / +0.190..+0.199) scaled
+        // to the observed FRONT magnitude range (-0.1438..-0.1961 => -0.43..-1.24
+        // at the same torsos). min -1.25 / max -0.40 covers it with margin.
+        // ⚠️ ADVISORY on purpose: this band is DERIVED, not yet measured on his
+        // own front stills post-fix. Per the gate-integrity rule a derived band
+        // reports and speaks but does not hold him hostage. Promote to blocking
+        // once the export confirms his front reads land inside it.
+        { id: 'front_facing', measure: 'facingLatched', min: -1.25, max: -0.40, status: 'estimated',
+          advisory: true,
+          label: 'Square to the judges (advisory)',
           cueLow: 'Turn to face the camera square-on',
           cueHigh: 'Turn to face the camera square-on' },
         { id: 'shoulder_level_fr', measure: 'shoulderTiltPerp', min: -3, max: 3, status: 'estimated', sideAware: true, advisory: true,

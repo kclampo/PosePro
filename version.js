@@ -17,7 +17,7 @@
  *      sw.js        -> CACHE
  */
 (function () {
-  const APP_VERSION = '1.8.14';
+  const APP_VERSION = '1.8.15';
 
   window.APP_VERSION = APP_VERSION;
 

@@ -550,6 +550,51 @@ const gatePrev = {};
 
 function resetGates() { for (const k in gatePrev) delete gatePrev[k]; }
 
+// ⭐⭐⭐ v1.8.15 — FACING LATCH, and it exists because of a real bug Kevin hit.
+// Kevin, 2026-12-11: *"I rotated left and right to show reduced shoulder width
+// and it still did not like it."* He was describing Front Relaxed, and he was
+// right about the cause. `front_facing` was STILL on `spanTorso` (0.50-0.66)
+// while v1.8.14 had already moved the back gates to `facingIdx`. spanTorso
+// measures WIDTH, not facing — so every rotation he made to spread the lats
+// NARROWED the reading and pushed him further from passing. He was fighting an
+// instrument that cannot see the question being asked. That gate is now on
+// `facingIdx` with a negative band (see pose-gates.js).
+//
+// THIS BLOCK answers his actual request: *"please use that shoulder changes as
+// part of a recalibrate if the face the camera or face away camera is triggered."*
+// A lat spread TWIST collapses |facingIdx| by foreshortening the shoulder line —
+// through no fault of the athlete, and with no change of orientation. Grading the
+// instantaneous value therefore fails a man who is standing perfectly square and
+// merely rotating to show width.
+// ⇒ LATCH THE SIGN, FLOOR THE MAGNITUDE. Orientation is a low-frequency truth;
+//   shoulder width is a high-frequency pose variable. Once the sign is confident
+//   it is HELD. A magnitude collapse (a twist) never clears it. Only a confident
+//   OPPOSITE sign, sustained for FACE_FLIP_FRAMES, flips it — which is a genuine
+//   turn-around and is exactly what should flip it.
+// ⚠️ Reset per pose (see the reset at the pose-change site) so a BACK latch can
+//   never leak into a FRONT pose and require 6 frames to correct.
+const FACE_LOCK_MAG   = 0.45;   // |facingIdx| at/above this is a confident read
+const FACE_FLIP_FRAMES = 6;     // consecutive confident opposite frames to flip
+let faceLatchSign = 0;          // 0 = not yet established, +1 = back, -1 = front
+let faceOppCount  = 0;
+
+function resetFacing() { faceLatchSign = 0; faceOppCount = 0; }
+
+function latchFacing(v) {
+  if (!Number.isFinite(v)) return v;
+  const mag = Math.abs(v), sign = Math.sign(v);
+  if (mag >= FACE_LOCK_MAG && sign !== 0) {
+    if (faceLatchSign === 0) { faceLatchSign = sign; faceOppCount = 0; }
+    else if (sign !== faceLatchSign) {
+      if (++faceOppCount >= FACE_FLIP_FRAMES) { faceLatchSign = sign; faceOppCount = 0; }
+    } else faceOppCount = 0;
+  } else {
+    faceOppCount = 0;   // a TWIST is not evidence of a turn — never clears the latch
+  }
+  if (faceLatchSign === 0) return v;
+  return faceLatchSign * Math.max(mag, FACE_LOCK_MAG);
+}
+
 function evaluate(pose, m) {
   return pose.gates.map(g => {
     if (g.measure === 'manual')
@@ -719,7 +764,7 @@ function loadPose() {
   greenRunStart = 0; holdAccum = 0; lastTick = performance.now();
   poseLoadAt = performance.now(); sawRed = false;   // v1.8.5 anti-false-green
   lastCueSpoken = ''; readySpoken = false; outFrameAt = 0; lastSpeakAt = 0;
-  resetSmooth(); resetGates(); frameOkPrev = false;
+  resetSmooth(); resetGates(); resetFacing(); frameOkPrev = false;
   elPose.textContent = p.label;
   elCue.textContent = p.cues.join(' · ');
   elCue.className = 'cue';
@@ -935,6 +980,10 @@ function loop() {
 
   // ORDER MATTERS: un-roll the body -> measure in isotropic space -> median smooth.
   const m = smooth(measure(deroll(lm)));
+  // v1.8.15 — facing is LATCHED after smoothing. Applied here, not inside
+  // measure(), so the latch sees the median-filtered facingIdx rather than raw
+  // per-frame noise, and so it never re-enters mbuf (no circularity).
+  m.facingLatched = latchFacing(m.facingIdx);
   const gates = evaluate(pose, m);
 
   // per-gate UI

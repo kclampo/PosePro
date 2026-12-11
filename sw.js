@@ -13,8 +13,14 @@
  *             spanTorso could not separate front from back and its 0.80 floor
  *             false-failed Kevin's own back at 0.70-0.81. Added to back_lat_spread
  *             and back_double_biceps, which had no squareness gate at all.)
+ * v26 = v1.8.15 (front_facing rebuilt on the same signed span, plus the FACING
+ *             LATCH. Front Relaxed was the last pose still grading shoulder
+ *             WIDTH as though it were facing, so rotating to spread the lats
+ *             made the number worse. The latch holds the sign, so a twist can no
+ *             longer collapse the reading. A real turn-around still flips it in
+ *             under 6 frames.)
  */
-const CACHE = 'titan-pose-v25';
+const CACHE = 'titan-pose-v26';
 const SHELL = ['./', './index.html', './measure.html', './styles.css', './app.js', './measure.js', './pose-gates.js', './zip.js', './version.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e => {
