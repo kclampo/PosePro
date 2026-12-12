@@ -40,6 +40,7 @@ const GATES = {
       label: 'Front Double Biceps',
       facing: 'FRONT',
       order: 1,
+      lower: 'LEGS — support leg straight, quad LOCKED; other leg 40-50 cm forward and OUT, foot turned out. Never let the quads go slack.',
       cues: [
         'One leg forward and out',
         'Elbows level with your shoulders',
@@ -69,6 +70,7 @@ const GATES = {
       label: 'Front Lat Spread',
       facing: 'FRONT',
       order: 2,
+      lower: 'LEGS — feet in line, knees STRAIGHT, both quads locked. The leg line is being judged in this pose.',
       cues: ['Hands on your waist', 'Elbows WIDE', 'Rib cage up'],
       gates: [
         { id: 'elbow_below', measure: 'elbowAbove', min: -1.0, max: -0.25, status: 'estimated',
@@ -89,6 +91,7 @@ const GATES = {
       label: 'Side Chest',
       facing: 'SIDE',
       order: 3,
+      lower: 'LEGS — near leg BENT and resting on the TOES; press the toes down, that is what shows the calf. Far leg straight.',
       cues: ['Turn side-on', 'Near arm bent at 90°, far hand grabs the wrist', 'Chest up, arch the rib cage'],
       gates: [
         { id: 'side_on', measure: 'spanTorso', min: 0.35, max: 0.52, status: 'estimated',
@@ -104,6 +107,7 @@ const GATES = {
       label: 'Side Triceps',
       facing: 'SIDE',
       order: 4,
+      lower: 'LEGS — near leg set back on the TOE, calf pressed down. Stand TALL, do not sit into it.',
       cues: ['Turn side-on', 'Near arm driven BACK behind you', 'Abs drawn in and flexed'],
       gates: [
         { id: 'side_on', measure: 'spanTorso', min: 0.35, max: 0.52, status: 'estimated',
@@ -119,6 +123,7 @@ const GATES = {
       label: 'Back Double Biceps',
       facing: 'BACK',
       order: 5,
+      lower: 'LEGS — one foot back on the TOES. Contract that thigh AND that calf.',
       cues: ['Back to the camera', 'One foot back on the toes', 'Arch — show the front delt from behind'],
       gates: [
         { id: 'back_facing', measure: 'facingIdx', min: 0.60, max: 1.20, status: 'estimated',
@@ -148,6 +153,7 @@ const GATES = {
       label: 'Back Lat Spread',
       facing: 'BACK',
       order: 6,
+      lower: 'LEGS — feet in line, up to 15 cm apart, knees straight. Show the OPPOSITE calf to the back double biceps.',
       cues: ['Back to the camera', 'Hands on your waist, elbows WIDE', 'Show the OPPOSITE calf from your back double'],
       gates: [
         { id: 'back_facing', measure: 'facingIdx', min: 0.60, max: 1.20, status: 'estimated',
@@ -170,6 +176,7 @@ const GATES = {
       label: 'Abdominals & Thighs',
       facing: 'FRONT',
       order: 7,
+      lower: 'LEGS — bent and split is CORRECT here. Front leg planted, quad flexed, and blow ALL your air out.',
       cues: ['Hands behind your head', 'Drive BOTH elbows UP toward your EARS, slightly forward', 'Blow ALL your air out'],
       // ⛔ 2026-10-23 — THIS POSE'S LANDMARKS ARE UNRELIABLE, NOT THE ATHLETE'S BODY.
       // Kevin's run returned elbowAbove = -0.524 (elbows half a torso BELOW the
@@ -215,6 +222,7 @@ const GATES = {
       label: 'Most Muscular (hands clasped)',
       facing: 'FRONT',
       order: 8,
+      lower: 'LEGS — feet planted, quads LOCKED. Do not let this turn into a squat.',
       cues: [
         'Hands CLASPED in front of your lower chest',
         'Drive both elbows OUT and slightly DOWN',
@@ -255,6 +263,7 @@ const GATES = {
       label: 'Quarter Turn — Right',
       facing: 'SIDE',
       order: 9,
+      lower: 'LEGS — tall and standing, BOTH quads flexed. A quarter turn is scored, not a rest.',
       cues: ['Stand TALL and relaxed', 'Turn so your RIGHT side faces the camera', 'Arms hang, no flexing'],
       gates: [
         { id: 'side_on', measure: 'spanTorso', min: 0.0, max: 0.3, status: 'confirmed',
@@ -273,6 +282,7 @@ const GATES = {
       label: 'Quarter Turn — Left',
       facing: 'SIDE',
       order: 10,
+      lower: 'LEGS — tall and standing, BOTH quads flexed. A quarter turn is scored, not a rest.',
       cues: ['Stand TALL and relaxed', 'Turn so your LEFT side faces the camera', 'Arms hang, no flexing'],
       gates: [
         { id: 'side_on', measure: 'spanTorso', min: 0.0, max: 0.3, status: 'confirmed',
@@ -291,6 +301,7 @@ const GATES = {
       label: 'Front Relaxed',
       facing: 'FRONT',
       order: 10,
+      lower: 'LEGS — straight legs, quads LOCKED. Soft knees shorten the leg line and flatten the quad sweep. Calf shows at the ANKLE, not the knee.',
       cues: [
         'Feet slightly apart, weight even',
         'Arms HANG — slightly away from the body, not flexed',
@@ -344,6 +355,7 @@ const GATES = {
       label: 'Back Relaxed',
       facing: 'BACK',
       order: 11,
+      lower: 'LEGS — feet in line, knees STRAIGHT, quads locked. Arms hang; do not flare.',
       cues: [
         'Back to the judges, arms hanging slightly away',
         'Lats spread as wide as you can',

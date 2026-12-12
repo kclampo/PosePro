@@ -18,9 +18,18 @@
  *             WIDTH as though it were facing, so rotating to spread the lats
  *             made the number worse. The latch holds the sign, so a twist can no
  *             longer collapse the reading. A real turn-around still flips it in
- *             under 6 frames.)
+ *             under 6 frames.)  ⚠️ COMMITTED 13 DEC, NEVER DEPLOYED - the phone
+ *             ran v1.8.14 on 11 Dec. Shipped for real in v27.
+ * v27 = v1.8.16 (names the failure instead of hiding it, AND puts the lower body on
+ *             screen. A pose that ends with NO accepted still - Front Relaxed on
+ *             11 Dec, killed by legVis 0.03 - now writes failureReason on the record
+ *             and appears in session.json under incomplete_poses with its reason and
+ *             leg visibility. Every pose also carries a permanent `lower:` line
+ *             (shown for the whole hold, spoken on arrival) giving the stance the
+ *             rulebook asks for: straight and locked in the front poses, bent on the
+ *             toe in the side poses, split in abs & thighs.)
  */
-const CACHE = 'titan-pose-v26';
+const CACHE = 'titan-pose-v27';
 const SHELL = ['./', './index.html', './measure.html', './styles.css', './app.js', './measure.js', './pose-gates.js', './zip.js', './version.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e => {

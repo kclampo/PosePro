@@ -127,6 +127,7 @@ const L = { NOSE:0, LEAR:7, REAR:8, LSH:11, RSH:12, LEL:13, REL:14, LWR:15, RWR:
 const $ = id => document.getElementById(id);
 const video = $('cam'), overlay = $('overlay'), ctx = overlay.getContext('2d');
 const elPose = $('poseName'), elCue = $('cue'), elTimer = $('timer'),
+      elLower = $('lower'),   // v1.8.16 — persistent lower-body instruction for the pose
       elReady = $('ready'), elProgress = $('progress'), elCount = $('poseCount'),
       elGateList = $('gateList'), elStart = $('startBtn'), elStop = $('stopBtn'),
       elExport = $('exportBtn'), elSummary = $('summary'), elCopy = $('copyBtn'),
@@ -677,7 +678,15 @@ function speak(text, interrupt = true) {
 function announcePose(p) {
   // Label first, then the cues. This is the ONLY instruction he gets for a
   // back pose, so it is not optional.
-  speak(`${p.label}. ${p.cues.join('. ')}.`);
+  //
+  // v1.8.16 — the LOWER BODY line is spoken too. Kevin, 2026-12-11: "include the
+  // lower body instructions as there are a lot there to remember." The legs are
+  // scored in every pose and the correct stance differs pose to pose (straight in
+  // the front poses, bent on the toe in the side poses, split in abs & thighs), so
+  // holding it in your head while fighting a gate is exactly where it gets lost.
+  // It is spoken once, on arrival, before the hold can start.
+  const lower = p.lower ? ' ' + p.lower.replace(/^LEGS — /, 'Legs. ') : '';
+  speak(`${p.label}. ${p.cues.join('. ')}.${lower}`);
 }
 
 function maybeSpeakCue(cue, now) {
@@ -768,6 +777,10 @@ function loadPose() {
   elPose.textContent = p.label;
   elCue.textContent = p.cues.join(' · ');
   elCue.className = 'cue';
+  // v1.8.16 — the lower-body instruction stays on screen for the WHOLE pose.
+  // It is not a gate cue, so nothing overwrites it: the legs are scored in every
+  // pose and there are too many variants to hold in your head mid-set.
+  if (elLower) elLower.textContent = p.lower ? p.lower : '';
   elTimer.textContent = '0.0';
   elReady.textContent = 'GET INTO POSITION'; elReady.className = 'ready wait';
   elCount.textContent = `${idx + 1} / ${order.length}`;
@@ -1021,6 +1034,12 @@ function loop() {
       if (now - outFrameAt > OUT_OF_FRAME_MS) { outFrameAt = now; speak('Feet out of frame. Tilt the phone down.'); }
       elTimer.textContent = (holdAccum / 1000).toFixed(1);
       currentRecord.framing = false;
+      // v1.8.16 — NAME THE FAILURE. A framing failure used to be recorded only as
+      // framing:false + a legVis number, and the export never said which pose ended
+      // with no accepted still. Kevin read a framing failure as a SHOULDER/facing
+      // failure on 2026-12-11 (front_relaxed, legVis 0.03) - the app had told him
+      // "feet out of frame" and he still diagnosed the wrong gate. Record it plainly.
+      currentRecord.failureReason = 'framing';
       currentRecord.legVis = +framingHave.toFixed(2);
       currentRecord.kneeAngle = Number.isFinite(m.kneeAngle) ? +m.kneeAngle.toFixed(1) : null;
       currentRecord.kneeAsym = Number.isFinite(m.kneeAsym) ? +m.kneeAsym.toFixed(1) : null;
@@ -1358,15 +1377,36 @@ async function exportBundle() {
     const buf = new Uint8Array(await s.blob.arrayBuffer());
     files.push({ name: 'photos/' + s.name, data: buf });
   }
+  // v1.8.16 — THE EXPORT MUST NAME EVERY POSE THAT HAS NO ACCEPTED STILL.
+  // On 2026-12-11 Front Relaxed ended with still:null (framing, legVis 0.03) and the
+  // bundle still contained 17 files, so nothing in the filename or the JSON said a pose
+  // was missing. The only trace was a *_STUCK.jpg with no partner. Derive the list rather
+  // than trust a flag, so it stays correct if a pose is skipped for any other reason.
+  const incomplete = (session.poses || [])
+    .filter(p => !p.still)
+    .map(p => ({
+      pose: p.pose,
+      label: p.label,
+      reason: p.failureReason || (p.framing === false ? 'framing' : 'not-captured'),
+      framing: p.framing === true ? true : (p.framing === false ? false : null),
+      legVis: p.legVis,
+      kneeAngle: p.kneeAngle,
+      stuck_still: p.stuck_still || null,
+    }));
   const manifest = {
     app: 'titan-pose v' + (window.APP_VERSION || 'unknown'),
     exported_at: new Date().toISOString(),
     photo_count: shots.length,
+    pose_count: (session.poses || []).length,
+    incomplete_poses: incomplete,
     session: session,
     shots: shots.map(s => ({ file: 'photos/' + s.name, pose: s.pose, label: s.label, taken_at: s.taken_at })),
     note: 'photos/NN_<pose_id>.jpg corresponds to session.poses[NN-1]. ' +
           'stale_geometry:true means the pose was marked complete without ever showing a ' +
-          'red frame — the geometry may belong to the PREVIOUS pose. Do not treat as performed.',
+          'red frame — the geometry may belong to the PREVIOUS pose. Do not treat as performed. ' +
+          'incomplete_poses lists every pose that ended with NO accepted still; a reason of ' +
+          '"framing" means the knees/feet were out of shot and is NOT a physique result — ' +
+          'retake that pose rather than reading anything into it.',
   };
   files.push({ name: 'session.json', data: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) });
   const nm = `titan-pose_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.zip`;
