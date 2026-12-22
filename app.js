@@ -1,4 +1,4 @@
-/* app.js — TITAN POSE v1.8.8 — real-time posing gate trainer
+/* app.js — TITAN POSE v1.8.17 — real-time posing gate trainer
  *
  * ⚠️ The number on the page comes from version.js (window.APP_VERSION), NOT from
  * this comment. They drifted apart once already: this header said v1.8.3 while
@@ -21,12 +21,78 @@
  *      confirm he is in frame before turning his back.
  */
 
-import { PoseLandmarker, FilesetResolver }
+import { PoseLandmarker, FaceDetector, FilesetResolver }
   from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 
 const MP_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 const MP_MODEL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task';
+
+// ── v1.8.17 FACE VOTE — the facing authority, measured not guessed ────────
+// Kevin, 2026-12-22: *"Going from back relaxed to front did not wait until turned
+// around."* He is right, and the export of that session proves it: front_relaxed
+// came back stale_geometry:true — it locked on geometry that still belonged to
+// back_relaxed, because the shoulder-span sign sweeps through ZERO while he turns
+// and the sign means nothing until he is already square.
+// ⇒ An actual face detector, run as a VOTE on a crop of his HEAD.
+// MEASURED on the 14 stills of that session (tasks-vision 0.10.14, BlazeFace short
+// range, 512 px head crop centred on the nose landmark):
+//     FRONT poses: 0.57 0.77 0.84 0.86 0.90 0.91 0.92
+//     BACK  poses: 0.00 0.00 0.34
+//   → a clean split, threshold 0.50.
+// ⚠️ ON THE FULL FRAME THE SAME MODEL DOES NOT SPLIT: front 0.37-0.82, and 0.45/0.46
+//   on TWO BACK POSES. The crop is not a nicety — it is the whole test.
+// ⚠️ BlazeFace FULL-range loads and then dies inside tasks-vision 0.10.14 with an
+//   anchor mismatch (raw_box 2304 vs num_boxes 896). Short range only.
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
+const FACE_EVERY_N   = 4;     // read every 4th frame (~7 Hz) — facing is a low-frequency fact
+const FACE_CROP_FRAC = 0.50;  // crop side as a fraction of video width (the tested value)
+const FACE_CROP_PX   = 512;
+const FACE_FRONT_MIN = 0.50;  // median score at/above this = face to camera
+const FACE_HIST      = 5;     // median over the last 5 reads — one bad frame cannot flip it
+const FACE_MIN_READS = 3;     // fewer than 3 reads = 'unknown' — never veto on one frame
+let faceDetector = null, faceCv = null, faceCtx = null, faceFrame = 0;
+let faceScores = [], faceVote = 'unknown', faceScore = null;
+
+function resetFace() { faceScores = []; faceVote = 'unknown'; faceScore = null; }
+
+function faceMedian() {
+  const s = faceScores.slice().sort((a, b) => a - b);
+  return s.length ? s[(s.length - 1) >> 1] : null;
+}
+
+// One read. The crop is anchored on the NOSE landmark, not on a fixed top-centre box —
+// he is not always centred, and the head is not always at the same height.
+function sampleFace(lm) {
+  if (!faceDetector || !lm) return;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return;
+  if (!faceCv) {
+    faceCv = document.createElement('canvas');
+    faceCv.width = FACE_CROP_PX; faceCv.height = FACE_CROP_PX;
+    faceCtx = faceCv.getContext('2d');
+  }
+  const S = Math.round(FACE_CROP_FRAC * vw);
+  let x0 = Math.round(lm[L.NOSE].x * vw - S / 2);
+  let y0 = Math.round(lm[L.NOSE].y * vh - S / 2);
+  x0 = Math.max(0, Math.min(vw - S, x0));
+  y0 = Math.max(0, Math.min(vh - S, y0));
+  try {
+    faceCtx.drawImage(video, x0, y0, S, S, 0, 0, FACE_CROP_PX, FACE_CROP_PX);
+    const r = faceDetector.detect(faceCv);
+    const d = (r.detections || [])[0];
+    const score = d ? d.categories[0].score : 0;
+    faceScores.push(score);
+    if (faceScores.length > FACE_HIST) faceScores.shift();
+    faceScore = +faceMedian().toFixed(2);
+    faceVote = faceScores.length < FACE_MIN_READS ? 'unknown'
+             : (faceScore >= FACE_FRONT_MIN ? 'front' : 'back');
+  } catch (e) {
+    // A face read must never stop the pose loop — but a SILENT failure would mean the
+    // veto never fires and nobody would know why. Log it once.
+    if (!window.__faceErr) { window.__faceErr = String(e); console.warn('face sample failed', e); }
+  }
+}
 
 const HOLD_MS = 10_000;      // required green hold
 const READY_MS = 800;        // must be green this long before the hold clock starts
@@ -165,6 +231,14 @@ let t0 = 0;
 // What it does instead: report the numbers, and DISAMBIGUATE the message when
 // the landmarker cannot see the athlete — "too dark" vs "step into frame".
 const LIGHT_LUMA_DIM = 45;      // below this, and we suspect the room
+// ⭐ v1.8.17 — CONTRAST, for the frame check Kevin asked for 2026-12-22: *"check for
+// phone level, feet in frame, good contrast, then say good and start first real
+// check-in photo."* A luminance SPREAD (sigma of the same 64x48 sample).
+// MEASURED on the 12 usable stills of his 2026-12-22 session: luma 81-88, sigma 63-65
+// on EVERY frame. A floor of 25 is therefore ~40% of his own normal — it can only fire
+// when the picture has lost most of its tonal range (lens fog, blown-out window, flat
+// light), and it cannot fire on a normal session.
+const LIGHT_SIGMA_MIN = 25;
 const lightCv = document.createElement('canvas');
 lightCv.width = 64; lightCv.height = 48;
 const lightCtx = lightCv.getContext('2d', { willReadFrequently: true });
@@ -189,7 +263,12 @@ function sampleLight() {
       lap += Math.abs(4 * g[i] - g[i - W] - g[i + W] - g[i - 1] - g[i + 1]);
       c++;
     }
-    light = { luma: +(sum / g.length).toFixed(1), noise: +(lap / c).toFixed(2) };
+    // v1.8.17 — luminance spread (contrast), same sample, no extra read.
+    const mean = sum / g.length;
+    let v2 = 0;
+    for (let i = 0; i < g.length; i++) v2 += (g[i] - mean) * (g[i] - mean);
+    light = { luma: +mean.toFixed(1), noise: +(lap / c).toFixed(2),
+              sigma: +Math.sqrt(v2 / g.length).toFixed(1) };
     if (camBase) {
       const tag = light.luma < LIGHT_LUMA_DIM ? 'DIM' : 'OK';
       elCamInfo.textContent = `${camBase} · LIGHT ${light.luma} ${tag}`;
@@ -764,7 +843,111 @@ function startSession() {
                          order: order.map(p => p.id) }, poses: [] };
   elStart.disabled = true; elStop.disabled = false; elSummary.textContent = '';
   elPrev.disabled = false; elNext.disabled = false;
-  loadPose();
+  beginPreflight();
+}
+
+// ── v1.8.17 FRAME CHECK — the first thing in a session is NOT a pose ──────
+// Kevin, 2026-12-22: *"need more time to level the phone before first pose. Make the
+// first pose not a real one but a phone framing one. It should check for phone level,
+// feet in frame, good contrast, then say good and start first real check-in photo."*
+//
+// WHY IT IS ITS OWN STATE AND NOT A POSE: a pose has a 10 s hold clock, a record, a
+// still and a gate list. None of that should exist for a check that exists to STOP
+// the session starting. So `state = 'preflight'` runs before any pose loads, it has no
+// timer, and it can take as long as the phone needs — which is the whole point.
+// While it is running nothing is recorded and nothing is captured: the first photo of
+// the session is pose 1, taken from a frame that already passed all four checks.
+const PREFLIGHT_ROWS = [
+  ['level', 'Phone level'],
+  ['feet',  'Feet in shot'],
+  ['light', 'Light and contrast'],
+  ['body',  'Whole body in frame'],
+];
+const PREFLIGHT_ROLL_MAX = 2.0;     // deg — tighter than the 10 deg capture block: at
+                                    // check-time he can still fix it for free
+const PREFLIGHT_DWELL_MS = 1200;    // all four must hold this long before "Good."
+let preflight = null;
+
+function beginPreflight() {
+  state = 'preflight';
+  preflight = { passSince: null, done: false };
+  resetSmooth(); resetGates(); resetFacing(); resetFace(); frameOkPrev = false;
+  lastCueSpoken = ''; lastSpeakAt = 0; readySpoken = false;
+  elPose.textContent = 'FRAME CHECK';
+  elCue.textContent = 'Level the phone, get your feet in the shot, and stand where you ' +
+    'will stand for the first pose. There is no timer on this — it waits for you.';
+  elCue.className = 'cue';
+  if (elLower) elLower.textContent = '';
+  elTimer.textContent = '';
+  elReady.textContent = 'FRAME CHECK'; elReady.className = 'ready wait';
+  elCount.textContent = `0 / ${order.length}`;
+  elProgress.style.width = '0%';
+  // No skipping a check that has not passed: PREV/NEXT stay dead until pose 1 loads.
+  elPrev.disabled = true; elNext.disabled = true;
+  elGateList.innerHTML = PREFLIGHT_ROWS.map(([k, label]) =>
+    `<li data-p="${k}"><span class="dot"></span>${label}</li>`).join('');
+  speak('Frame check. Level the phone, then step back so your feet are in shot.');
+}
+
+function runPreflight(lm, now) {
+  if (!preflight || preflight.done) return;
+  const setRow = (k, ok) => {
+    const li = elGateList.querySelector(`[data-p="${k}"]`);
+    if (li) li.className = ok ? 'ok' : 'bad';
+  };
+  if (!lm) {
+    elReady.textContent = 'STEP INTO FRAME'; elReady.className = 'ready wait';
+    elCue.textContent = 'Step back until your whole body is in shot.';
+    elCue.className = 'cue bad';
+    PREFLIGHT_ROWS.forEach(([k]) => setRow(k, false));
+    maybeSpeakCue('Step into frame.', now);
+    draw(null, []);
+    preflight.passSince = null;
+    return;
+  }
+  const m = smooth(measure(deroll(lm)));
+  const levelOk = !levelReady || Math.abs(rollDeg) <= PREFLIGHT_ROLL_MAX;
+  const feetOk  = m.legVis >= LEG_VIS_MIN + FRAME_HYST;   // strict: no hysteresis on entry
+  // ⚠️ A MISSING light reading is not a bad reading: the sampler runs every 500 ms, so the
+  // first frames of a frame check genuinely have no number yet. Unknown must pass, or the
+  // check would blink red for half a second on every session.
+  const lightOk = light.luma == null ? true
+                : (light.luma >= LIGHT_LUMA_DIM && (light.sigma == null || light.sigma >= LIGHT_SIGMA_MIN));
+  // Headroom above the nose and margin either side: catches "too close" and "off centre",
+  // which the feet check alone cannot see.
+  const bodyOk  = m.vis > 0.5 && lm[L.NOSE].y > 0.02 && lm[L.NOSE].y < 0.30 &&
+                  m.centreX > 0.25 && m.centreX < 0.75;
+  setRow('level', levelOk); setRow('feet', feetOk);
+  setRow('light', lightOk); setRow('body', bodyOk);
+
+  if (!(levelOk && feetOk && lightOk && bodyOk)) {
+    preflight.passSince = null;
+    elReady.textContent = 'FRAME CHECK'; elReady.className = 'ready wait';
+    let show = '', say = '';
+    if (!levelOk)      { show = `PHONE TILTED ${Math.abs(rollDeg).toFixed(1)}° — LEVEL IT`; say = 'Level the phone.'; }
+    else if (!lightOk) { show = `LIGHT TOO FLAT (${light.luma ?? '–'}) — ADD LIGHT`;  say = 'More light. The camera cannot see the edges.'; }
+    else if (!feetOk)  { show = 'FEET OUT OF SHOT — TILT THE PHONE DOWN OR STEP BACK';      say = 'Feet out of frame. Tilt the phone down or step back.'; }
+    else               { show = 'WHOLE BODY IN FRAME — STEP BACK';                           say = 'Step back. I need your head and your feet.'; }
+    elCue.textContent = show; elCue.className = 'cue bad';
+    maybeSpeakCue(say, now);
+    draw(lm, []);
+    return;
+  }
+
+  if (preflight.passSince == null) preflight.passSince = now;
+  elReady.textContent = 'FRAME CHECK ✓'; elReady.className = 'ready ok';
+  elCue.textContent = 'All four checks pass — hold still.';
+  elCue.className = 'cue';
+  if (now - preflight.passSince < PREFLIGHT_DWELL_MS) { draw(lm, []); return; }
+
+  // All four held. Say so, let the sentence finish, THEN load pose 1 — loadPose()
+  // speaks the pose name and speak() cancels, so "Good." has to land first.
+  preflight.done = true;
+  elReady.textContent = 'FRAME SET';
+  elCue.textContent = 'Good. Camera set.';
+  speak('Good. Camera set.');
+  draw(lm, []);
+  setTimeout(() => { if (state === 'preflight') { state = 'pose'; loadPose(); } }, 900);
 }
 
 function loadPose() {
@@ -773,7 +956,7 @@ function loadPose() {
   greenRunStart = 0; holdAccum = 0; lastTick = performance.now();
   poseLoadAt = performance.now(); sawRed = false;   // v1.8.5 anti-false-green
   lastCueSpoken = ''; readySpoken = false; outFrameAt = 0; lastSpeakAt = 0;
-  resetSmooth(); resetGates(); resetFacing(); frameOkPrev = false;
+  resetSmooth(); resetGates(); resetFacing(); resetFace(); frameOkPrev = false;
   elPose.textContent = p.label;
   elCue.textContent = p.cues.join(' · ');
   elCue.className = 'cue';
@@ -785,6 +968,7 @@ function loadPose() {
   elReady.textContent = 'GET INTO POSITION'; elReady.className = 'ready wait';
   elCount.textContent = `${idx + 1} / ${order.length}`;
   elProgress.style.width = `${(idx / order.length) * 100}%`;
+  elPrev.disabled = false; elNext.disabled = false;   // v1.8.17 — live again after the frame check
   elGateList.innerHTML = p.gates.map(g =>
     `<li data-g="${g.id}"><span class="dot"></span>${g.label}` +
     `<em class="${g.status}">${g.status === 'manual' ? 'you judge' : g.status}</em></li>`).join('');
@@ -805,7 +989,10 @@ function loadPose() {
                     // v1.8.6 framing + leg advisory (see loop())
                     framing: null, legVis: null, kneeAngle: null, kneeAsym: null,
                     kneeAdvisory: null,
-                    still: null };
+                    still: null,
+                    // v1.8.17 — what the head-crop face detector said when this pose
+                    // was committed. null = the detector never loaded (legacy behaviour).
+                    face_vote: null, face_score: null };
   announcePose(p);
 }
 
@@ -828,6 +1015,9 @@ function commitCurrent(skipped, advance) {
     // export those two causes are indistinguishable.
     currentRecord.roll_deg = levelReady ? +rollDeg.toFixed(1) : null;
     currentRecord.level_active = !!levelReady;
+    // v1.8.17 — the facing evidence that was on screen when this pose was committed.
+    currentRecord.face_vote = faceVote;
+    currentRecord.face_score = faceScore;
     // WHY THIS FIELD EXISTS (v1.8.1):
     // transition_seconds is only meaningful when the ATHLETE drives the change.
     //  - 'auto'   : finishPose() advances via setTimeout(loadPose, 700), so the
@@ -927,6 +1117,10 @@ function loop() {
   const dt = Math.min(200, now - lastTick); lastTick = now;
   const lm = res.landmarks && res.landmarks[0];
 
+  // ⭐ v1.8.17 — the frame check runs BEFORE any pose exists. It has its own branch so
+  // that nothing below (roll block, stuck-still capture, gates, hold clock) can fire
+  // during it: a check that exists to stop the session must not be recorded as a pose.
+  if (state === 'preflight') { runPreflight(lm, now); return; }
   if (state !== 'pose') { draw(lm, []); return; }
 
   if (!lm) {
@@ -951,7 +1145,7 @@ function loop() {
     rollBlocked = false;          // no sensor = cannot judge = must not block
   }
   if (rollBlocked) {
-    elReady.textContent = 'PHONE TILTED ' + Math.abs(rollDeg).toFixed(1) + '\u00b0 \u2014 FIX IT';
+    elReady.textContent = 'PHONE TILTED ' + Math.abs(rollDeg).toFixed(1) + '° — FIX IT';
     elReady.className = 'ready bad';
     elCue.textContent = 'Level the phone. Past ' + ROLL_CAPTURE_MAX +
       ' degrees the geometry is describing the phone, not you — so nothing gets captured.';
@@ -997,6 +1191,19 @@ function loop() {
   // measure(), so the latch sees the median-filtered facingIdx rather than raw
   // per-frame noise, and so it never re-enters mbuf (no circularity).
   m.facingLatched = latchFacing(m.facingIdx);
+  // ⭐ v1.8.17 — FACE VOTE, every FACE_EVERY_N frames. Kevin, 2026-12-22: the latched
+  // shoulder sign still let a FRONT pose lock while he was mid-turn, because the sign
+  // is only reliable once he is already square. The head-crop face detector does not
+  // care about the sign — it answers "is there a face in that box" with a score.
+  if (++faceFrame % FACE_EVERY_N === 0) sampleFace(lm);
+  // ⛔ THE VETO. It is deliberately one-directional evidence: a face in the head box
+  // for a BACK pose, or NO face in it for a FRONT pose. 'unknown' (fewer than 3 reads,
+  // or the detector never loaded) never vetoes — a missing instrument must not lock
+  // him out of the app.
+  let facingCue = null;
+  if (pose.facing === 'FRONT' && faceVote === 'back') facingCue = 'TURN AROUND, FACE THE CAMERA';
+  if (pose.facing === 'BACK'  && faceVote === 'front') facingCue = 'TURN AROUND, BACK TO THE CAMERA';
+  const facingOk = !facingCue;
   const gates = evaluate(pose, m);
 
   // per-gate UI
@@ -1013,7 +1220,7 @@ function loop() {
     : framingHave >= framingNeed + FRAME_HYST;
   frameOkPrev = framingOk;
 
-  const allGreen = framingOk && gates.every(g => g.pass || g.advisory) && m.vis > 0.5;
+  const allGreen = framingOk && facingOk && gates.every(g => g.pass || g.advisory) && m.vis > 0.5;
 
   if (!allGreen) {
     greenRunStart = 0;
@@ -1022,6 +1229,18 @@ function loop() {
     // PREVIOUS pose leaves red frames in the first moments of this one, which
     // satisfied the v1.8.5 guard before he had even turned around.
     if (performance.now() - poseLoadAt >= MIN_SETTLE_MS) sawRed = true;
+    // ⛔ v1.8.17 — THE FACING VETO OUTRANKS EVERYTHING, including framing. If the head
+    // box says his back is to the camera while a FRONT pose is up, no other correction
+    // is worth saying: he is not in the pose, he is walking into it.
+    if (!facingOk) {
+      elReady.textContent = pose.facing === 'FRONT' ? 'NOT FACING THE CAMERA' : 'STILL FACING THE CAMERA';
+      elReady.className = 'ready bad';
+      elCue.textContent = facingCue; elCue.className = 'cue bad';
+      elTimer.textContent = (holdAccum / 1000).toFixed(1);
+      maybeSpeakCue(facingCue, now);
+      draw(lm, gates);
+      return;
+    }
     // ⚠️ A framing failure OUTRANKS a physique cue. Telling him his elbow is low
     // when the real problem is his feet are out of shot sends him the wrong way.
     if (!framingOk) {
@@ -1241,6 +1460,22 @@ async function startCamera() {
       minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5,
     });
   }
+  // ⭐ v1.8.17 — the face vote's own model. A failure here is NON-FATAL by design:
+  // without it the app falls back to v1.8.16 facing behaviour (no veto) rather than
+  // refusing to run. minDetectionConfidence 0.3 because the vote takes a median of
+  // 5 reads and thresholds at 0.50 — the band 0.30-0.50 is information, not a yes.
+  if (!faceDetector) {
+    try {
+      const fset = await FilesetResolver.forVisionTasks(MP_WASM);
+      faceDetector = await FaceDetector.createFromOptions(fset, {
+        baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'GPU' },
+        runningMode: 'IMAGE', minDetectionConfidence: 0.3,
+      });
+    } catch (e) {
+      console.warn('face detector unavailable — facing veto disabled', e);
+      faceDetector = null;
+    }
+  }
   running = true; elStart.textContent = 'RUNNING'; elStart.disabled = true;
   elFlip.disabled = false;
   loop();
@@ -1280,7 +1515,7 @@ function stopSession() {
   // he was losing to — on 2026-10-23 that was back_double_biceps, and it left
   // the export with no data at all.
   if (session) commitCurrent(true);
-  stopCamera(); state = 'idle';
+  stopCamera(); state = 'idle'; preflight = null;
   elReady.textContent = 'STOPPED'; elReady.className = 'ready wait';
   elPrev.disabled = true; elNext.disabled = true;
   elProgress.style.width = '0%';
@@ -1312,7 +1547,9 @@ function summaryText() {
       // quad contraction. It is reported so drift across sessions is visible.
       (p.kneeAdvisory ? ` ⚠ ${p.kneeAdvisory}` : '') +
       // v1.8.5: never let a stale-geometry pose read as a performed one.
-      (p.stale_geometry ? ' ⚠ STALE-GEOMETRY (no red frame — may be the previous pose)' : ''));
+      (p.stale_geometry ? ' ⚠ STALE-GEOMETRY (no red frame — may be the previous pose)' : '') +
+      // v1.8.17: the face detector's median head-crop score at commit.
+      (p.face_score != null ? ` · face ${p.face_score}` : ''));
     g.filter(x => !x.pass).forEach(x => lines.push(`   ✗ ${x.name} = ${x.value} (target ${x.target})`));
   });
   lines.push(`TOTAL: ${pass}/${total} gates passed`);
@@ -1406,7 +1643,11 @@ async function exportBundle() {
           'red frame — the geometry may belong to the PREVIOUS pose. Do not treat as performed. ' +
           'incomplete_poses lists every pose that ended with NO accepted still; a reason of ' +
           '"framing" means the knees/feet were out of shot and is NOT a physique result — ' +
-          'retake that pose rather than reading anything into it.',
+          'retake that pose rather than reading anything into it. ' +
+          'v1.8.17: face_vote/face_score come from a BlazeFace head-crop read taken with the ' +
+          'pose (median of the last 5 reads, threshold 0.50). A FRONT pose cannot lock while ' +
+          'that vote says "back", and a BACK pose cannot lock while it says "front" — that is ' +
+          'the 2026-12-22 fix for front_relaxed locking mid-turn. null = detector unavailable.',
   };
   files.push({ name: 'session.json', data: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) });
   const nm = `titan-pose_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.zip`;

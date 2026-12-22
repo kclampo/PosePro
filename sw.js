@@ -28,8 +28,13 @@
  *             (shown for the whole hold, spoken on arrival) giving the stance the
  *             rulebook asks for: straight and locked in the front poses, bent on the
  *             toe in the side poses, split in abs & thighs.)
+ * v28 = v1.8.17 (pose zero is a FRAME CHECK, not a pose: phone level 2.0 deg, feet in
+ *             shot, light+contrast, whole body in frame, no timer, then 'Good. Camera set.'
+ *             and pose 1. PLUS a head-crop BlazeFace vote: a FRONT pose cannot lock while
+ *             the head box says no-face and a BACK pose cannot lock while it says face -
+ *             the fix for front_relaxed locking mid-turn on 22 Dec.)
  */
-const CACHE = 'titan-pose-v27';
+const CACHE = 'titan-pose-v28';
 const SHELL = ['./', './index.html', './measure.html', './styles.css', './app.js', './measure.js', './pose-gates.js', './zip.js', './version.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e => {
