@@ -1,4 +1,4 @@
-/* app.js — TITAN POSE v1.8.17 — real-time posing gate trainer
+/* app.js — TITAN POSE v1.8.18 — real-time posing gate trainer
  *
  * ⚠️ The number on the page comes from version.js (window.APP_VERSION), NOT from
  * this comment. They drifted apart once already: this header said v1.8.3 while
@@ -866,6 +866,14 @@ const PREFLIGHT_ROWS = [
 const PREFLIGHT_ROLL_MAX = 2.0;     // deg — tighter than the 10 deg capture block: at
                                     // check-time he can still fix it for free
 const PREFLIGHT_DWELL_MS = 1200;    // all four must hold this long before "Good."
+// ⭐ v1.8.18 — THE FEET AT THE EDGE. v1.8.17's frame check used legVis alone, and legVis
+// (the LITE model) reads 0.88 on a frame where the foot is literally cut off — the heavy
+// model calls the same still 0.03, and the VLM confirms the left foot is out of shot.
+// MEASURED on the 12-22 stills (lite model, ankle landmark y, 1.00 = bottom edge):
+//   feet clipped (heavy legVis 0.02-0.25): abs_thigh 0.995 · quarter right 0.982 · quarter left 0.979
+//   feet fine    (heavy legVis 0.72-0.99): 0.916 - 0.958
+// ⇒ the split is at 0.97: the ankle must not sit in the bottom 3% of the frame.
+const PREFLIGHT_FEET_BOTTOM_MAX = 0.97;
 let preflight = null;
 
 function beginPreflight() {
@@ -907,7 +915,9 @@ function runPreflight(lm, now) {
   }
   const m = smooth(measure(deroll(lm)));
   const levelOk = !levelReady || Math.abs(rollDeg) <= PREFLIGHT_ROLL_MAX;
-  const feetOk  = m.legVis >= LEG_VIS_MIN + FRAME_HYST;   // strict: no hysteresis on entry
+  const ankleBottom = Math.max(lm[L.LAN].y, lm[L.RAN].y);
+  const feetEdge = ankleBottom > PREFLIGHT_FEET_BOTTOM_MAX;   // v1.8.18 — toes cut off
+  const feetOk  = m.legVis >= LEG_VIS_MIN + FRAME_HYST && !feetEdge;
   // ⚠️ A MISSING light reading is not a bad reading: the sampler runs every 500 ms, so the
   // first frames of a frame check genuinely have no number yet. Unknown must pass, or the
   // check would blink red for half a second on every session.
@@ -926,7 +936,10 @@ function runPreflight(lm, now) {
     let show = '', say = '';
     if (!levelOk)      { show = `PHONE TILTED ${Math.abs(rollDeg).toFixed(1)}° — LEVEL IT`; say = 'Level the phone.'; }
     else if (!lightOk) { show = `LIGHT TOO FLAT (${light.luma ?? '–'}) — ADD LIGHT`;  say = 'More light. The camera cannot see the edges.'; }
-    else if (!feetOk)  { show = 'FEET OUT OF SHOT — TILT THE PHONE DOWN OR STEP BACK';      say = 'Feet out of frame. Tilt the phone down or step back.'; }
+    else if (!feetOk)  { show = feetEdge
+        ? 'FEET AT THE EDGE — TILT THE PHONE DOWN OR STEP BACK'
+        : 'FEET OUT OF SHOT — TILT THE PHONE DOWN OR STEP BACK';
+      say = 'Feet out of frame. Tilt the phone down or step back.'; }
     else               { show = 'WHOLE BODY IN FRAME — STEP BACK';                           say = 'Step back. I need your head and your feet.'; }
     elCue.textContent = show; elCue.className = 'cue bad';
     maybeSpeakCue(say, now);
@@ -1331,6 +1344,12 @@ function loop() {
   // these describe leg POSTURE, not quad contraction. His 2026-10-22 baseline is
   // fronts 174.7-179.6 deg and backs 177.4-177.9 deg, so drift is the signal.
   currentRecord.framing = true;
+  // ⭐ v1.8.18 — CLEAR the sticky failure. Kevin's 2026-12-22 export had FIVE poses
+  // (front double, back lat, abs & thigh, front lat, back relaxed) carrying
+  // `failureReason: "framing"` while ALSO carrying `framing: true`, a 10 s hold and a
+  // saved still. The reason was written on the first red framing frame and never
+  // cleared, so the export called a completed pose a failure.
+  currentRecord.failureReason = null;
   currentRecord.legVis = +framingHave.toFixed(2);
   currentRecord.kneeAngle = Number.isFinite(m.kneeAngle) ? +m.kneeAngle.toFixed(1) : null;
   currentRecord.kneeAsym = Number.isFinite(m.kneeAsym) ? +m.kneeAsym.toFixed(1) : null;

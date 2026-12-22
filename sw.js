@@ -33,8 +33,11 @@
  *             and pose 1. PLUS a head-crop BlazeFace vote: a FRONT pose cannot lock while
  *             the head box says no-face and a BACK pose cannot lock while it says face -
  *             the fix for front_relaxed locking mid-turn on 22 Dec.)
+ * v29 = v1.8.18 (clears the sticky failureReason the moment a pose goes green, and adds
+ *             the ankle-above-0.97 check to the frame check - legVis alone passed a frame
+ *             with the foot cut off.)
  */
-const CACHE = 'titan-pose-v28';
+const CACHE = 'titan-pose-v29';
 const SHELL = ['./', './index.html', './measure.html', './styles.css', './app.js', './measure.js', './pose-gates.js', './zip.js', './version.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e => {
